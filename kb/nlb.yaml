@@ -1,0 +1,54 @@
+---
+- name: Create KB NLB
+  hosts: localhost
+  tasks:
+  # Check VPC
+  - name: Check VPC
+    ec2_vpc_net_info:
+      filters:
+        "tag:Name": kb-vpc
+    register: kb_vpc
+
+  # Target group
+  - name: Create Target group
+    elb_target_group:
+      name: kb-proxy-443
+      protocol: tls
+      port: 443
+      target_type: ip
+      vpc_id: "{{kb_vpc.vpcs[0].id}}"
+      state: present
+  
+  # Check subnet
+  - name: Check subnet
+    ec2_vpc_subnet_info:
+      filters:
+        "tag:Name": kb-pri
+    register: nlb_subnet
+
+  - debug:
+      var: nlb_subnet.subnets[0].id
+
+  # NLB
+  - name: Create NLB
+    elb_network_lb:
+      name: kb-proxy
+      scheme: internal
+      subnet_mappings:
+        - SubnetId: "{{nlb_subnet.subnets[0].id}}"
+          PrivateIPv4Address: 10.60.2.17
+      listeners:
+        - Protocol: TLS
+          Port: 443
+          Certificates:
+            - CertificateArn: arn:aws:acm:ap-northeast-2:309617560888:certificate/6335fec1-2da1-43c1-b01c-c61b7fca4eec
+          DefaultActions:
+            - Type: forward
+              TargetGroupName: kb-proxy-443
+      state: present    
+
+
+
+
+    
+

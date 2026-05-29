@@ -1,0 +1,17 @@
+---
+- name: Delete ECS
+  hosts: localhost
+  tasks:
+  # Delete ECS
+  - name: Delete ECS service
+    ecs_service:
+        name: kb-proxy
+        cluster: kb-proxy
+        force_deletion: true
+        state: absent
+      #  wait: true
+
+  - name: Delete ECS cluster
+    ecs_cluster:
+      name: kb-proxy
+      state: absent

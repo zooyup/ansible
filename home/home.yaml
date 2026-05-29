@@ -1,0 +1,160 @@
+---
+- name: Create Home Infra
+  hosts: localhost
+  tasks:
+  #VPC
+    - name: Create home-VPC
+      ec2_vpc_net:
+        name: home-vpc
+        cidr_block: 10.215.0.0/16
+        region: ap-northeast-2
+        tags:
+          make: ansible
+      register: vpc_info
+
+  #Subnet
+    - name: Create public subnet
+      ec2_vpc_subnet:
+        state: present
+        vpc_id: "{{ vpc_info.vpc.id }}"  # Use vpc_info.vpc.id to reference VPC ID
+        cidr: 10.215.10.0/24
+        az: ap-northeast-2a
+        tags:
+          Name: home-pub
+          make: ansible
+      register: home_pub
+
+    - name: Create private subnet
+      ec2_vpc_subnet:
+        state: present
+        vpc_id: "{{ vpc_info.vpc.id }}"  # Use vpc_info.vpc.id to reference VPC ID
+        cidr: 10.215.23.0/24
+        az: ap-northeast-2a
+        tags:
+          Name: home-pri
+          make: ansible
+      register: home_pri
+  
+  #IGW
+    - name: Create IGW
+      ec2_vpc_igw:
+        vpc_id: "{{ vpc_info.vpc.id }}"
+        state: present
+        tags:
+          Name: home-igw
+          make: ansible
+      register: home_igw
+  
+  #Routeing Table
+    - name: Create public-rt
+      ec2_vpc_route_table:
+        vpc_id: "{{ vpc_info.vpc.id }}"
+        tags:
+          Name: home-pub-rt
+          make: ansible
+        subnets:
+          - "{{ home_pub.subnet.id }}"
+        routes:
+          - dest: 0.0.0.0/0
+            gateway_id: "{{home_igw.gateway_id}}"
+    
+    - name: Create private-rt
+      ec2_vpc_route_table:
+        vpc_id: "{{ vpc_info.vpc.id }}"
+        tags:
+          Name: home-pri-rt
+        subnets:
+          - "{{ home_pri.subnet.id }}" 
+      register: pri_route
+
+  # EC2 
+    - name: Create openswan Security group
+      ec2_group:
+        name: openswan
+        description: openswan security group
+        vpc_id: "{{ vpc_info.vpc.id }}"
+        rules:
+          - proto: tcp
+            ports:
+            - 22
+            - 3389
+            ip_prefix: pl-0590e7162bc3302dc
+          - proto: udp
+            ports:
+            - 4500
+            cidr_ip: 0.0.0.0/0
+          - proto: tcp
+            ports:
+            - 443
+            cidr_ip: 10.215.0.0/16
+        tags:
+          Name: openswan
+          make: ansible
+      register: OS_sg
+
+    - name: Create openwans EC2
+      ec2_instance:
+        key_name: "practice"
+        vpc_subnet_id: "{{ home_pub.subnet.id }}"
+        instance_type: t3.micro
+        security_group: openswan
+        image_id: ami-09e70258ddbdf3c90
+        network:
+          source_dest_check: false
+        tags:
+          Name: openswan
+          make: ansible
+      register: openswan
+
+    - name: Create windows Security group
+      ec2_group:
+        name: home-windows
+        description: home-windows security group
+        vpc_id: "{{ vpc_info.vpc.id }}"
+        rules:
+          - proto: tcp
+            ports:
+            - 3389
+            group_id: "{{OS_sg.group_id }}"
+        tags:
+          Name: home-windows
+          make: ansible
+
+    - name: Create home-windows EC2
+      ec2_instance:
+        key_name: "practice"
+        vpc_subnet_id: "{{ home_pri.subnet.id }}"
+        instance_type: m5.large
+        security_group: home-windows
+        image_id: ami-0a2695e11668584c8
+        tags:
+          Name: home-windows
+          make: ansible
+      register: home_windows
+
+  # EIP
+    - name: allocation EIP
+      ec2_eip:
+        in_vpc: true
+        device_id: "{{ openswan.instances[0].instance_id }}"
+      register: OS_EIP
+
+    - name: tagging EIP
+      ec2_tag:
+        resource: "{{ OS_EIP.allocation_id }}"
+        tags:
+          Name: OpenSwan-EIP
+          make: ansible
+
+  # Modify routing table
+    - name: Add private routing
+      ec2_vpc_route_table:
+        vpc_id: "{{vpc_info.vpc.id}}"
+        lookup: id
+        route_table_id: "{{pri_route.route_table.id}}"
+        routes:
+          - dest: 10.60.0.0/16
+            network_interface_id: "{{openswan.instances[0].network_interfaces[0].network_interface_id}}"  
+
+
+

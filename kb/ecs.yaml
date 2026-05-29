@@ -1,0 +1,74 @@
+---
+- name: Create KB ECS
+  hosts: localhost
+  tasks:
+  # Check VPC
+  - name: Check VPC
+    ec2_vpc_net_info:
+      filters:
+        "tag:Name": kb-vpc
+    register: kb_vpc
+
+  # Check subnet
+  - name: Check subnet
+    ec2_vpc_subnet_info:
+      filters:
+        "tag:Name": kb-NAT
+    register: ecs_subnet
+
+  # Create Secrity group
+  - name: Create Security group
+    ec2_group:
+      name: kb-proxy
+      description: kb-proxy security group
+      vpc_id: "{{ kb_vpc.vpcs[0].id }}"
+      rules:
+        - proto: tcp
+          ports:
+          - 443
+          cidr_ip: 0.0.0.0/0
+    register: ecs_sg
+
+  # Check Target group
+  - name: Check Target group
+    elb_target_group_info:
+      names:
+      - kb-proxy-443
+    register: ecs_tg
+
+  # ECS cluster
+  - name: Create ECS cluster
+    ecs_cluster:
+      name: kb-proxy
+      state: present
+
+  # check ECS Definition
+  - name: Check Definition
+    ecs_taskdefinition_info:
+      task_definition: kb-test-proxy
+    register: ecs_def
+
+  # ECS service
+  - name: Create ECS service
+    ecs_service:
+      name: kb-proxy
+      launch_type: FARGATE
+      state: present
+      cluster: kb-proxy
+      task_definition: kb-test-proxy:5
+      desired_count: 1
+      network_configuration:
+        assign_public_ip: false
+        subnets:
+        - "{{ecs_subnet.subnets[0].id}}"
+        security_groups:
+        - kb-proxy
+      load_balancers:
+        - targetGroupArn: "{{ecs_tg.target_groups[0].target_group_arn}}"
+          containerPort: 443
+          containerName: "{{ecs_def.container_definitions[0].name}}"
+
+
+
+    
+

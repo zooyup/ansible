@@ -1,0 +1,143 @@
+---
+- name: Create KB Infra
+  hosts: localhost
+  tasks:
+  #VPC
+  - name: Create KB-VPC
+    ec2_vpc_net:
+      name: kb-vpc
+      cidr_block: 10.60.0.0/16
+      region: ap-northeast-2
+    register: kb_vpc_info
+
+#SUBNET
+  - name: Create pri subnet
+    ec2_vpc_subnet:
+      state: present
+      az: ap-northeast-2a
+      vpc_id: "{{ kb_vpc_info.vpc.id}}"
+      cidr: 10.60.2.0/24
+      tags:
+        Name: kb-pri
+    register: kb_pri
+
+  - name: Create pub subnet
+    ec2_vpc_subnet:
+      state: present
+      az: ap-northeast-2a
+      vpc_id: "{{ kb_vpc_info.vpc.id}}"
+      cidr: 10.60.6.0/24
+      tags:
+        Name: kb-pub
+    register: kb_pub
+
+  - name: Create NAT subnet
+    ec2_vpc_subnet:
+      state: present
+      az: ap-northeast-2a
+      vpc_id: "{{ kb_vpc_info.vpc.id}}"
+      cidr: 10.60.8.0/24
+      tags:
+        Name: kb-NAT
+    register: kb_NAT
+
+  # IGW
+  - name: Create IGW
+    ec2_vpc_igw:
+      vpc_id: "{{ kb_vpc_info.vpc.id }}"
+      state: present
+      tags:
+        Name: kb-igw
+    register: kb_igw
+
+  # NAT GATEWAY
+  - name: Create NAT gateway
+    ec2_vpc_nat_gateway:
+      state: present
+      subnet_id: "{{kb_pub.subnet.id}}"
+      if_exist_do_not_create: true
+      wait: true
+      region: ap-northeast-2
+      tags:
+        Name: kb-NAT
+    register: kb_NG
+
+  # EIP
+  - name: tagging EIP
+    ec2_tag:
+      resource: "{{ kb_NG.nat_gateway_addresses[0].allocation_id }}"
+      tags:
+        Name: NAT-EIP
+
+  # ROUTING TABLE
+  - name: Create public-rt
+    ec2_vpc_route_table:
+      vpc_id: "{{ kb_vpc_info.vpc.id }}"
+      tags:
+        Name: kb-pub-rt
+      subnets:
+        - "{{ kb_pub.subnet.id }}"
+      routes:
+        - dest: 0.0.0.0/0
+          gateway_id: "{{kb_igw.gateway_id}}"
+
+  - name: Create NAT-rt
+    ec2_vpc_route_table:
+      vpc_id: "{{ kb_vpc_info.vpc.id }}"
+      tags:
+        Name: kb-NAT-rt
+      subnets:
+        - "{{ kb_NAT.subnet.id }}"
+      routes:
+        - dest: 0.0.0.0/0
+          gateway_id: "{{kb_NG.nat_gateway_id}}"
+
+  # Site to Site
+  - name: Find openswan EIP
+    ec2_eip_info:
+      filters:
+        tag:Name: OpenSwan-EIP
+    register: OS_EIP
+
+
+  - name: Create CGW
+    ec2_customer_gateway:
+      ip_address: "{{OS_EIP.addresses[0].public_ip}}"
+      bgp_asn: 65000
+      name: Openswan
+    register: os_cgw
+  
+  - debug:
+      var: os_cgw.gateway.customer_gateways[0].customer_gateway_id
+
+  - name: Create VGW
+    ec2_vpc_vgw:
+      vpc_id: "{{kb_vpc_info.vpc.id}}"
+      name: kb-capital
+    register: kb_vgw
+
+  - debug:
+      var: kb_vgw.vgw.id
+
+
+  - name: Create VPN
+    ec2_vpc_vpn:
+      vpn_gateway_id: "{{kb_vgw.vgw.id}}"
+      customer_gateway_id: "{{os_cgw.gateway.customer_gateways[0].customer_gateway_id}}"
+      static_only: true
+      routes:
+        - 10.215.0.0/16
+      purge_routes: true
+      tags:
+        Name: KB-VPN
+
+  - name: Create private-rt
+    ec2_vpc_route_table:
+      vpc_id: "{{ kb_vpc_info.vpc.id }}"
+      tags:
+        Name: kb-pri-rt
+      subnets:
+        - "{{ kb_pri.subnet.id }}"
+      routes:
+        - dest: 10.215.0.0/16
+          gateway_id: "{{kb_vgw.vgw.id}}"

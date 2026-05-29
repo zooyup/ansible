@@ -1,0 +1,29 @@
+---
+- name: Delete KB NLB
+  hosts: localhost
+  tasks:
+  # Check VPC
+  - name: Check VPC
+    ec2_vpc_net_info:
+      filters:
+        "tag:Name": kb-vpc
+    register: kb_vpc
+
+  # Check subnet
+  - name: Check subnet
+    ec2_vpc_subnet_info:
+      filters:
+        "tag:Name": kb-pri
+    register: nlb_subnet
+
+  # Delete NLB
+  - name: Remove an ELB
+    elb_network_lb:
+      name: kb-proxy
+      state: absent
+
+  # Delete TG
+  - name: Delete a target group
+    elb_target_group:
+      name: kb-proxy-443
+      state: absent

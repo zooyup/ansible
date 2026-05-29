@@ -1,0 +1,113 @@
+---
+- name: Delete Home Infra
+  hosts: localhost
+  tasks:
+  # Check VPC
+    - name: Check vpc
+      ec2_vpc_net_info:
+        filters:
+          "tag:Name": home-vpc
+      register: home_vpc
+
+    - name: Check public subnet
+      ec2_vpc_subnet_info:
+        filters:
+          "tag:Name": home-pub
+      register: home_pub
+
+    - name: Check private subnet
+      ec2_vpc_subnet_info:
+        filters:
+          "tag:Name": home-pri
+      register: home_pri
+
+  # EC2 Delete
+    - name: Terminate Windows Instance
+      ec2_instance:
+        state: terminated
+        vpc_subnet_id: "{{home_pri.subnets[0].id}}"
+        tags:
+          Name: home-windows
+          make: ansible
+      #ignore_errors: yes
+
+    - name: Terminate Openswan
+      ec2_instance:
+        state: terminated
+        vpc_subnet_id: "{{home_pub.subnets[0].id}}"
+        tags:
+          Name: openswan
+          make: ansible
+      #ignore_errors: yes
+
+  # EIP Delete 
+    - name: Check EIP
+      ec2_eip_info:
+        filters:
+          tag:Name: OpenSwan-EIP
+      register: OS_EIP
+      #ignore_errors: yes
+    
+    - name: Delete EIP
+      ec2_eip:
+        ip: "{{OS_EIP.addresses[0].public_ip}}"
+        state: absent
+      #ignore_errors: yes
+      
+  # Security group Delete
+    - name: Delete SG
+      ec2_group:
+        vpc_id: "{{home_vpc.vpcs[0].id}}"
+        name: home-windows
+        state: absent
+      #ignore_errors: yes
+    - name: Delete SG
+      ec2_group:
+        vpc_id: "{{home_vpc.vpcs[0].id}}"
+        name: openswan
+        state: absent
+      #ignore_errors: yes
+      
+  # Subnet Delete
+    - name: Delete pri subnet
+      ec2_vpc_subnet:
+        state: absent
+        vpc_id: "{{home_vpc.vpcs[0].id}}"
+        cidr: 10.215.23.0/24
+      #ignore_errors: yes
+      
+    - name: Delete pub subnet
+      ec2_vpc_subnet:
+        state: absent
+        vpc_id: "{{home_vpc.vpcs[0].id}}"
+        cidr: 10.215.10.0/24
+      #ignore_errors: yes
+
+  # routing Delete
+    - name: Delete pri-routing table
+      ec2_vpc_route_table:
+        state: absent
+        tags:
+          Name: home-pri-rt
+        vpc_id: "{{home_vpc.vpcs[0].id}}"
+
+    - name: Delete pub-routing table
+      ec2_vpc_route_table:
+        state: absent
+        tags:
+          Name: home-pub-rt
+        vpc_id: "{{home_vpc.vpcs[0].id}}"
+
+  # IGW Delete
+    - name: Delete IGW
+      ec2_vpc_igw:
+        state: absent
+        vpc_id: "{{home_vpc.vpcs[0].id}}"
+      #ignore_errors: yes
+
+  # VPC Delete
+    - name: Delete VPC
+      ec2_vpc_net:
+        state: absent
+        cidr_block: 10.215.0.0/16
+        name: home-vpc
